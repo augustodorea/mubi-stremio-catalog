@@ -16,6 +16,8 @@ import json
 import re
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -111,6 +113,34 @@ def clean_meta(meta):
     return {k: v for k, v in m.items() if v not in (None, "", [])}
 
 
+def image_ok(url):
+    if not url:
+        return False
+    for _ in range(2):
+        try:
+            req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=20) as r:
+                return r.status == 200 and r.headers.get("Content-Type", "").startswith("image/")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return False
+        except Exception:
+            pass
+    return False
+
+
+def fix_posters(metas):
+    """MUBI often points to artwork that no longer exists; fall back to the film still."""
+    with ThreadPoolExecutor(16) as pool:
+        ok = list(pool.map(lambda m: image_ok(m.get("poster")), metas))
+    fixed = 0
+    for m, good in zip(metas, ok):
+        if not good and m.get("background"):
+            m["poster"] = m["background"]
+            fixed += 1
+    return fixed
+
+
 def write(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
@@ -128,6 +158,7 @@ def main():
             metas.append(clean_meta(meta))
         if not metas:
             raise RuntimeError(f"{cid}: upstream returned no titles; keeping previous deploy")
+        print(f"{cid}: {fix_posters(metas)} posters replaced by film still")
         bad = sum("<" in (m.get("description") or "") for m in metas)
         if bad:
             raise RuntimeError(f"{cid}: {bad} descriptions still contain HTML")
