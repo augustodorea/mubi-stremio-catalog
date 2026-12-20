@@ -53,7 +53,12 @@ def fetch(url, tries=4):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
             with urllib.request.urlopen(req, timeout=180) as resp:
-                return json.loads(resp.read())
+                body = resp.read()
+                status = resp.status
+            try:
+                return json.loads(body)
+            except ValueError:
+                last = f"HTTP {status}, not JSON: {body[:200]!r}"
         except Exception as exc:  # network hiccups on the upstream are common
             last = exc
             time.sleep(10 * (attempt + 1))
